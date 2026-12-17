@@ -1,11 +1,11 @@
-
-name: Build Android APK
+name: Build ChessAnalyzer APK
 
 on:
   workflow_dispatch:
+  release:
+    types: [published]
   push:
     paths:
-      - 'ChessAnalyzer_cloud_build.zip'
       - '.github/workflows/android.yml'
 
 permissions:
@@ -14,10 +14,29 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Baixar projeto
+      - name: Baixar workflow
         uses: actions/checkout@v4
+
+      - name: Baixar arquivos da Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release project
+          gh release download v.0.3.0 --repo "${GITHUB_REPOSITORY}" --dir release \
+            --pattern "ChessAnalyzer-source-v0.3.0.zip"
+          gh release download v.0.3.0 --repo "${GITHUB_REPOSITORY}" --dir release \
+            --pattern "stockfish-arm64.zip"
+
+      - name: Extrair projeto e Stockfish
+        run: |
+          unzip -q release/ChessAnalyzer-source-v0.3.0.zip -d project
+          mkdir -p project/app/src/main/assets/stockfish
+          unzip -oq release/stockfish-arm64.zip -d stockfish-bin
+          test -f stockfish-bin/stockfish
+          cp stockfish-bin/stockfish project/app/src/main/assets/stockfish/stockfish
+          chmod 755 project/app/src/main/assets/stockfish/stockfish
+          test -f project/settings.gradle.kts
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -25,38 +44,27 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Instalar SDK 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Configurar Android
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Instalar SDK
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Extrair projeto
-        run: |
-          unzip -q ChessAnalyzer_cloud_build.zip -d extracted
-          PROJECT_DIR=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -printf '%h\n' | head -n 1)
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Projeto Gradle não encontrado no ZIP"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
       - name: Compilar APK
         run: |
-          cd "$PROJECT_DIR"
-                    gradle assembleDebug -Pkotlin.jvm.target.validation.mode=warning
+          cd project
+          gradle :app:assembleDebug -Pkotlin.jvm.target.validation.mode=warning
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChessAnalyzer-APK
-          path: extracted/**/build/outputs/apk/debug/*.apk
+          name: ChessAnalyzer-APK-com-Stockfish-ARM64
+          path: project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
