@@ -30,6 +30,29 @@ jobs:
           test -f project/settings.gradle.kts
           test -f project/app/src/main/jniLibs/arm64-v8a/libstockfish.so
 
+      - name: Align Java and Kotlin JVM targets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("project/app/build.gradle.kts")
+          s = p.read_text()
+          marker = "    compileSdk = 35"
+          patch = """    compileSdk = 35
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }"""
+          if 'jvmTarget = "17"' not in s:
+              assert marker in s, "Could not find Android compileSdk marker"
+              s = s.replace(marker, patch, 1)
+              p.write_text(s)
+          PY
+          grep -A8 'compileSdk' project/app/build.gradle.kts
+
       - name: Verify ARM64 Stockfish payload
         run: |
           file project/app/src/main/jniLibs/arm64-v8a/libstockfish.so
