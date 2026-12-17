@@ -14,57 +14,63 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - name: Baixar workflow
+      - name: Checkout workflow
         uses: actions/checkout@v4
 
-      - name: Baixar arquivos da Release
+      - name: Download ChessAnalyzer 0.4.1 source package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p release project
-          gh release download v.0.3.0 --repo "${GITHUB_REPOSITORY}" --dir release \
-            --pattern "ChessAnalyzer-source-v0.3.0.zip"
-          gh release download v.0.3.0 --repo "${GITHUB_REPOSITORY}" --dir release \
-            --pattern "stockfish-arm64.zip"
-
-      - name: Extrair projeto e Stockfish
-        run: |
-          unzip -q release/ChessAnalyzer-source-v0.3.0.zip -d project
-          mkdir -p project/app/src/main/assets/stockfish
-          unzip -oq release/stockfish-arm64.zip -d stockfish-bin
-          test -f stockfish-bin/stockfish
-          cp stockfish-bin/stockfish project/app/src/main/assets/stockfish/stockfish
-          chmod 755 project/app/src/main/assets/stockfish/stockfish
+          mkdir -p package project
+          gh release download v.0.4.1 --repo "$GITHUB_REPOSITORY" --dir package \
+            --pattern "ChessAnalyzer-source-v0.4.1-com-icone.zip"
+          unzip -q package/ChessAnalyzer-source-v0.4.1-com-icone.zip -d project
           test -f project/settings.gradle.kts
+          test -f project/app/src/main/jniLibs/arm64-v8a/libstockfish.so
 
-      - name: Configurar Java
+      - name: Verify ARM64 Stockfish payload
+        run: |
+          file project/app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          readelf -h project/app/src/main/jniLibs/arm64-v8a/libstockfish.so | grep -q 'AArch64'
+
+      - name: Configure Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Android SDK
+      - name: Configure Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
 
-      - name: Instalar SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Android SDK 35
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Configurar Gradle
+      - name: Configure Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Compilar APK
-        run: |
-          cd project
-          gradle :app:assembleDebug -Pkotlin.jvm.target.validation.mode=warning
+      - name: Build debug APK
+        run: gradle -p project :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Disponibilizar APK
+      - name: Verify APK contains ARM64 Stockfish
+        run: |
+          APK="project/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -l "$APK" | grep 'lib/arm64-v8a/libstockfish.so'
+          unzip -p "$APK" lib/arm64-v8a/libstockfish.so > /tmp/stockfish-from-apk
+          readelf -h /tmp/stockfish-from-apk | grep -q 'AArch64'
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChessAnalyzer-APK-com-Stockfish-ARM64
+          name: ChessAnalyzer-0.4.1-ARM64-debug
           path: project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
